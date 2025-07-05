@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "354656951918",
+    "project_id": "shallara",
+    "storage_bucket": "shallara.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:354656951918:android:c103144aa9d35e92f6d07f",
+        "android_client_info": {
+          "package_name": "com.sch.shallara.shallara"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAbB69mUgl1su1ulwiAyNU7XTFn_K4PgVI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
