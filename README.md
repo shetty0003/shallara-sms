@@ -1,111 +1,95 @@
 # Shallara SMS
 
-Shallara is a Flutter-based school management system with role-specific dashboards for students, parents, and staff. It uses Firebase for authentication and Firestore data, and includes features for attendance, grades, communication, events, and campus services.
+Shallara is a modern, Flutter-based School Management System (SMS) designed to streamline communication and data management across all school stakeholders. It features dedicated, role-specific dashboards for Admins, Staff, Students, and Parents.
 
-## Features
+## 🚀 Key Modernizations
+- **Secure Messaging:** Real-time chat with read receipts and unread message indicators.
+- **Push Notification Security:** Integrated FCM token management that automatically registers devices on login and securely clears tokens on logout to prevent data leaks.
+- **Admin-Controlled Placement:** Simplified student sign-up workflow where students select their Grade, and Admins handle specific Class Arm and Subject assignments for data integrity.
+- **Standardized Architecture:** Unified code structure using `snake_case.dart` naming conventions and organized feature modules.
 
-### Student
-- Attendance tracking
-- Tasks and email
-- Library access
-- Student services
-- Events and notifications
-- Digital profile
+## 📱 Role Features
 
-### Parent
-- Child information
-- Attendance and grades
-- Messages and notices
-- Payments
-- Events and profile
+### 🔑 Admin
+- Comprehensive User Management (Create/Edit/Delete).
+- Secure Account Sync (Internal ID to Firebase UID).
+- Global Timetable and Notice Board management.
+- Promotion services and Academic Year settings.
+- Data health and cleanup tools.
 
-### Staff
-- Student directory
-- Grade uploads
-- Attendance management
-- Staff-to-student messaging
-- Timetable
-- Complaint management
+### 👨‍🏫 Staff
+- Class management and attendance tracking.
+- Direct Result Entry and performance remarks.
+- Staff-to-Student/Parent messaging.
+- Timetable access and complaint reporting.
 
-## Tech Stack
+### 🎓 Student
+- Attendance tracking and performance reports.
+- Shared notice board and event calendar.
+- Secure messaging with teachers.
+- Digital profile and student services.
 
-- Flutter and Dart
-- Firebase Authentication
-- Cloud Firestore
-- Google Fonts
-- Shared Preferences
-- Provider
-- Google Mobile Ads
+### 👪 Parent
+- Multi-child tracking (Attendance, Grades).
+- Direct communication channel with teachers.
+- Real-time school notices and event updates.
+- Secure profile management.
 
-## Prerequisites
+## 🛠 Tech Stack
+- **Framework:** Flutter & Dart
+- **Backend:** Firebase (Auth, Firestore, Cloud Messaging)
+- **State Management:** Provider
+- **Local Persistence:** Shared Preferences
+- **PDF Generation:** For report cards and result sheets.
 
-- Flutter SDK 3.7 or later
-- Dart SDK 3.7 or later
-- A Firebase project
-- Android Studio or VS Code with the Flutter extension
+## ⚙️ Setup & Installation
 
-## Firebase Setup
+### Prerequisites
+- Flutter SDK 3.10+
+- A Google Firebase Project
 
-1. Create or select a Firebase project.
-2. Enable **Email/Password** authentication.
-3. Create a Firestore database.
-4. Add the required Android, iOS, web, macOS, or Windows app to the Firebase project.
-5. Generate platform configuration with the FlutterFire CLI:
+### Firebase Configuration
+1.  **Auth:** Enable Email/Password authentication.
+2.  **Firestore:** Initialize in Test or Production mode.
+3.  **FCM:** Set up Cloud Messaging for notifications.
+4.  **CLI Setup:**
+    ```bash
+    dart pub global activate flutterfire_cli
+    flutterfire configure
+    ```
+5.  **User Roles:** The system relies on a `role` field in the `users` collection:
+    ```text
+    users/{uid}
+      role: "admin" | "staff" | "student" | "parent"
+      fcmTokens: [] // Managed automatically by PushService
+    ```
 
-```bash
-dart pub global activate flutterfire_cli
-flutterfire configure
-```
-
-The generated configuration is stored in `lib/firebase_options.dart`. Ensure Firebase is initialized with `DefaultFirebaseOptions.currentPlatform` when running the app.
-
-Create a `users` collection in Firestore. Each authenticated user's document should use the Firebase UID as the document ID and include a `role` field:
-
-```text
-users/{uid}
-  role: "student" | "parent" | "staff"
-```
-
-The login screen also supports user-specific IDs matching `stu-*`, `sss-*`, or `par-*`. These IDs must be stored in a user's Firestore document in a `customId` field.
-
-## Getting Started
-
-Install dependencies:
-
+### Initial Run
 ```bash
 flutter pub get
-```
-
-Run the app:
-
-```bash
 flutter run
 ```
 
-Run the available checks:
-
-```bash
-flutter analyze
-flutter test
-```
-
-## Project Structure
-
+## 📂 Project Structure
 ```text
 lib/
-  main.dart                  App entry point and routes
-  LoginScreen.dart           Authentication and role routing
-  StudentDashboardScreen.dart Student dashboard
-  StaffDashboardScreen.dart   Staff dashboard
-  ParentsDashboardScreen.dart Parent dashboard
-  screens/
-    parent_features/         Parent-facing screens
-    staff_features/          Staff-facing screens
-    student_features/        Student-facing screens
-assets/                      Images and app graphics
-test/                        Flutter widget tests
+  ├── main.dart                 # App initialization & Routing
+  ├── login_screen.dart         # Secure Auth & Role-based redirection
+  ├── signup_screen.dart        # Simplified Student/Parent registration
+  ├── admin_dashboard_screen.dart
+  ├── staff_dashboard_screen.dart
+  ├── student_dashboard_screen.dart
+  ├── parents_dashboard_screen.dart
+  ├── admin_features/           # Advanced administrative tools
+  ├── screens/
+  │   ├── staff_features/       # Staff-specific workflows
+  │   ├── student_features/     # Student tools
+  │   └── parent_features/      # Parent monitoring tools
+  └── shared/                   # Unified Messaging, Models, and Services
 ```
 
-## Platform Support
+## 🛡 Security Note
+FCM tokens are sensitive. The application implements `PushService.clearToken()` during the logout sequence of every dashboard to ensure notifications stop arriving once a user has signed out.
 
-The repository contains configuration for Android, iOS, web, macOS, Linux, and Windows.
+---
+*Developed with focus on security, consistency, and ease of use.*
