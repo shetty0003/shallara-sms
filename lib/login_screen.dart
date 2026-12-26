@@ -4,7 +4,17 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'SignUpScreen.dart';
+import 'package:shallara/shared/push_service.dart';
+import 'signup_screen.dart';
+
+// An error with a message that is safe to show the user.
+class LoginException implements Exception {
+  final String message;
+  const LoginException(this.message);
+
+  @override
+  String toString() => message;
+}
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -15,8 +25,11 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _emailController = TextEditingController();
+  final _inputController = TextEditingController();
   final _passwordController = TextEditingController();
+
+  // Role IDs: adm-001, par-001, stu-1023, sss-002
+  static final _idRegex = RegExp(r'^(adm|par|stu|sss)-\d+$');
 
   bool _isLoading = false;
   bool _isPasswordVisible = false;
@@ -30,32 +43,123 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
-    _emailController.dispose();
+    _inputController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
   Future<void> _loadSavedCredentials() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('savedPassword'); // purge plaintext passwords saved by older builds
+    if (!mounted) return;
+    final remember = prefs.getBool('rememberMe') ?? false;
     setState(() {
-      _rememberMe = prefs.getBool('rememberMe') ?? false;
-      if (_rememberMe) {
-        _emailController.text = prefs.getString('savedEmail') ?? '';
-        _passwordController.text = prefs.getString('savedPassword') ?? '';
+      _rememberMe = remember;
+      if (remember) {
+        _inputController.text = prefs.getString('savedInput') ?? '';
       }
     });
   }
 
-  Future<void> _saveCredentials() async {
+  Future<void> _saveCredentials(String input) async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('savedPassword');
     if (_rememberMe) {
       await prefs.setBool('rememberMe', true);
-      await prefs.setString('savedEmail', _emailController.text.trim());
-      await prefs.setString('savedPassword', _passwordController.text.trim());
+      await prefs.setString('savedInput', input);
     } else {
       await prefs.remove('rememberMe');
-      await prefs.remove('savedEmail');
-      await prefs.remove('savedPassword');
+      await prefs.remove('savedInput');
+    }
+  }
+
+  // Turns what the user typed into an email address.
+  // An email is used as-is. A role ID is looked up in login_ids.
+  Future<String> _resolveEmail(String input) async {
+    if (input.contains('@')) return input;
+
+    final id = input.toLowerCase();
+    if (!_idRegex.hasMatch(id)) {
+      throw const LoginException('Enter your email or an ID like adm-001.');
+    }
+
+    final DocumentSnapshot<Map<String, dynamic>> doc;
+    try {
+      doc = await FirebaseFirestore.instance.collection('login_ids').doc(id).get();
+    } on FirebaseException catch (e) {
+      debugPrint('login_ids lookup failed for "$id": ${e.code} ${e.message}');
+      if (e.code == 'permission-denied') {
+        throw const LoginException(
+          'The database is blocking the ID lookup. Contact the school office.',
+        );
+      }
+      if (e.code == 'unavailable') {
+        throw const LoginException('No internet connection. Try again.');
+      }
+      throw LoginException('Could not look up "$id" (${e.code}). Try again.');
+    }
+
+    if (!doc.exists) {
+      debugPrint('login_ids/$id does not exist');
+      throw LoginException(
+        'The ID "$id" is not registered yet. Ask the admin to run "Sync login IDs".',
+      );
+    }
+
+    final email = doc.data()?['email'];
+    if (email is! String || email.trim().isEmpty) {
+      debugPrint('login_ids/$id exists but has no valid email field: ${doc.data()}');
+      throw LoginException('The ID "$id" has no email set. Ask the admin to fix it.');
+    }
+
+    return email.trim();
+  }
+
+  // Reads the role from the user's document and returns the dashboard route.
+  Future<String> _routeForUser(String uid) async {
+    final DocumentSnapshot<Map<String, dynamic>> doc;
+    try {
+      doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
+    } on FirebaseException catch (e) {
+      debugPrint('users/$uid read failed: ${e.code} ${e.message}');
+      if (e.code == 'permission-denied') {
+        throw const LoginException(
+          'Your profile could not be read. Contact the school office.',
+        );
+      }
+      throw LoginException('Could not load your profile (${e.code}). Try again.');
+    }
+
+    if (!doc.exists) {
+      debugPrint('users/$uid does not exist');
+      throw const LoginException(
+        'Your profile is missing. Ask the admin to create it.',
+      );
+    }
+
+    final data = doc.data() ?? {};
+    if (data['suspended'] == true) {
+      throw const LoginException(
+        'This account has been suspended. Contact the school office.',
+      );
+    }
+
+    final role = (data['role'] ?? '').toString().toLowerCase();
+    switch (role) {
+      case 'admin':
+        return '/admin';
+      case 'staff':
+        return '/staff';
+      case 'parent':
+        return '/parent';
+      case 'student':
+        return '/student';
+      default:
+        debugPrint('users/$uid has unknown role: "$role"');
+        throw LoginException(
+          'Your account has no valid role (found "${role.isEmpty ? 'none' : role}"). '
+              'Ask the admin to check it.',
+        );
     }
   }
 
@@ -64,102 +168,78 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() => _isLoading = true);
     try {
-      String input = _emailController.text.trim();
-      String email = input;
+      final input = _inputController.text.trim();
+      final email = await _resolveEmail(input);
 
-      final idRegex = RegExp(r'^(stu-\d+|sss-\d+|par-\d+)$');
-      if (idRegex.hasMatch(input)) {
-        final query = await FirebaseFirestore.instance
-            .collection('users')
-            .where('customId', isEqualTo: input)
-            .limit(1)
-            .get();
-
-        if (query.docs.isEmpty) throw FirebaseAuthException(code: 'user-not-found');
-        email = query.docs.first['email'];
-      }
-
-      final userCredential = await FirebaseAuth.instance.signInWithEmailAndPassword(
+      final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
-        password: _passwordController.text.trim(),
+        password: _passwordController.text, // not trimmed
       );
 
-      if (userCredential.user == null) throw Exception("Login failed");
+      final uid = cred.user?.uid;
+      if (uid == null) throw const LoginException('Login failed. Try again.');
 
-      await _saveCredentials();
-      await _navigateBasedOnRole(userCredential.user!.uid);
+      final route = await _routeForUser(uid);
+      await PushService.updateToken(uid);
+
+      await _saveCredentials(input);
+      if (!mounted) return;
+      Navigator.pushReplacementNamed(context, route);
+    } on LoginException catch (e) {
+      await _signOutIfSignedIn();
+      if (mounted) _showError(e.message);
     } on FirebaseAuthException catch (e) {
-      _handleAuthError(e);
-    } catch (_) {
-      _showError("An unexpected error occurred.");
+      debugPrint('sign-in failed: ${e.code} ${e.message}');
+      if (mounted) _showError(_authMessage(e));
+    } on FirebaseException catch (e) {
+      debugPrint('firebase error during login: ${e.code} ${e.message}');
+      await _signOutIfSignedIn();
+      if (mounted) _showError('Something went wrong (${e.code}). Try again.');
+    } catch (e) {
+      debugPrint('unexpected login error: $e');
+      await _signOutIfSignedIn();
+      if (mounted) _showError('An unexpected error occurred. Try again.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _navigateBasedOnRole(String uid) async {
-    try {
-      final doc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
-      if (!doc.exists || !doc.data()!.containsKey('role')) {
-        throw Exception("No role assigned");
-      }
-
-      final role = doc['role'];
-      switch (role.toLowerCase()) {
-        case 'student':
-          Navigator.pushReplacementNamed(context, '/student');
-          break;
-        case 'parent':
-          Navigator.pushReplacementNamed(context, '/parent');
-          break;
-        case 'admin':
-          Navigator.pushReplacementNamed(context, '/admin');
-        case 'staff':
-          Navigator.pushReplacementNamed(context, '/staff');
-          break;
-        default:
-          throw Exception("Unknown role: $role");
-      }
-    } catch (_) {
-      _showError("Failed to determine user role.");
+  Future<void> _signOutIfSignedIn() async {
+    if (FirebaseAuth.instance.currentUser != null) {
       await FirebaseAuth.instance.signOut();
     }
   }
 
-  void _handleAuthError(FirebaseAuthException e) {
-    String msg = 'Login failed.';
+  String _authMessage(FirebaseAuthException e) {
     switch (e.code) {
-      case 'user-not-found':
-        msg = 'No user found with this email or ID.';
-        break;
+      case 'invalid-credential':
+      case 'invalid-email':
       case 'wrong-password':
-        msg = 'Incorrect password.';
-        break;
+      case 'user-not-found':
+        return 'Incorrect email/ID or password.';
       case 'too-many-requests':
-        msg = 'Too many attempts. Try again later.';
-        break;
+        return 'Too many attempts. Try again later.';
       case 'user-disabled':
-        msg = 'User account disabled.';
-        break;
+        return 'This account has been disabled.';
       case 'network-request-failed':
-        msg = 'No internet connection.';
-        break;
+        return 'No internet connection.';
+      default:
+        return 'Login failed (${e.code}).';
     }
-    _showError(msg);
   }
 
   Future<void> _resetPassword() async {
-    final email = _emailController.text.trim();
-    if (email.isEmpty || !email.contains('@')) {
-      _showError("Enter a valid email");
-      return;
-    }
-
     try {
+      final email = await _resolveEmail(_inputController.text.trim());
       await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-      _showSuccess("Password reset email sent to $email");
+      if (!mounted) return;
+      _showSuccess('Password reset email sent.');
+    } on LoginException catch (e) {
+      if (mounted) _showError(e.message);
+    } on FirebaseAuthException catch (e) {
+      if (mounted) _showError(_authMessage(e));
     } catch (_) {
-      _showError("Failed to send reset email.");
+      if (mounted) _showError('Enter your email or ID first.');
     }
   }
 
@@ -169,6 +249,7 @@ class _LoginScreenState extends State<LoginScreen> {
         content: Text(msg),
         backgroundColor: Colors.red[800],
         behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
@@ -187,7 +268,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final size = MediaQuery.of(context).size;
 
     return Scaffold(
@@ -228,11 +308,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Login with Email or ID',
-                      style: GoogleFonts.poppins(
-                        fontSize: 16,
-                        color: Colors.white70,
-                      ),
+                      'Login with your email or ID',
+                      style: GoogleFonts.poppins(fontSize: 16, color: Colors.white70),
                     ),
                     const SizedBox(height: 48),
                     Container(
@@ -254,13 +331,17 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: Column(
                           children: [
                             TextFormField(
-                              controller: _emailController,
-                              keyboardType: TextInputType.text,
-                              validator: (value) => value == null || value.isEmpty ? 'Enter email or ID' : null,
+                              controller: _inputController,
+                              keyboardType: TextInputType.emailAddress,
+                              autocorrect: false,
+                              validator: (value) => (value == null || value.trim().isEmpty)
+                                  ? 'Enter your email or ID'
+                                  : null,
                               style: GoogleFonts.poppins(),
                               decoration: InputDecoration(
                                 labelText: 'Email or ID',
-                                prefixIcon: const Icon(Icons.email_outlined),
+                                hintText: 'e.g. adm-001',
+                                prefixIcon: const Icon(Icons.person_outline),
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                                 filled: true,
                                 fillColor: Colors.grey[100],
@@ -270,14 +351,19 @@ class _LoginScreenState extends State<LoginScreen> {
                             TextFormField(
                               controller: _passwordController,
                               obscureText: !_isPasswordVisible,
-                              validator: (value) => value == null || value.length < 6 ? 'Enter valid password' : null,
+                              validator: (value) => (value == null || value.length < 6)
+                                  ? 'Enter valid password'
+                                  : null,
                               style: GoogleFonts.poppins(),
                               decoration: InputDecoration(
                                 labelText: 'Password',
                                 prefixIcon: const Icon(Icons.lock_outline),
                                 suffixIcon: IconButton(
-                                  icon: Icon(_isPasswordVisible ? Icons.visibility : Icons.visibility_off),
-                                  onPressed: () => setState(() => _isPasswordVisible = !_isPasswordVisible),
+                                  icon: Icon(_isPasswordVisible
+                                      ? Icons.visibility
+                                      : Icons.visibility_off),
+                                  onPressed: () =>
+                                      setState(() => _isPasswordVisible = !_isPasswordVisible),
                                 ),
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                                 filled: true,
@@ -295,14 +381,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                   children: [
                                     Checkbox(
                                       value: _rememberMe,
-                                      onChanged: (val) => setState(() => _rememberMe = val!),
+                                      onChanged: (val) =>
+                                          setState(() => _rememberMe = val ?? false),
                                     ),
-                                    const Text("Remember me"),
+                                    const Text('Remember me'),
                                   ],
                                 ),
                                 TextButton(
                                   onPressed: _resetPassword,
-                                  child: const Text("Forgot password?"),
+                                  child: const Text('Forgot password?'),
                                 ),
                               ],
                             ),
@@ -314,11 +401,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                 onPressed: _isLoading ? null : _login,
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFFFFFAE5),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12)),
                                 ),
                                 child: _isLoading
-                                    ? const CircularProgressIndicator(color: Colors.white)
-                                    : Text("LOGIN", style: GoogleFonts.poppins(fontWeight: FontWeight.bold)),
+                                    ? const CircularProgressIndicator(color: Color(0xFF4682B4))
+                                    : Text('LOGIN',
+                                    style: GoogleFonts.poppins(fontWeight: FontWeight.bold)),
                               ),
                             ),
                             const SizedBox(height: 24),
@@ -328,7 +417,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 style: GoogleFonts.poppins(color: Colors.black54),
                                 children: [
                                   TextSpan(
-                                    text: "Sign Up",
+                                    text: 'Sign Up',
                                     style: GoogleFonts.poppins(
                                       color: const Color(0xFF4682B4),
                                       fontWeight: FontWeight.bold,
